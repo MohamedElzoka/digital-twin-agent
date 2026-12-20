@@ -1,9 +1,9 @@
-"""The digital twin's two tools, with hand-written JSON schemas.
+"""The two tools and the json schemas for them.
 
-Design rule: the model is untrusted. A tool call is only executed after its
-name is in the allowlist below *and* its arguments pass the hand-written
-validation in this file. Every rejection is returned to the model as a normal
-tool result so it can correct itself instead of crashing the loop.
+The model is not trusted at this boundary. A call runs only if the name is in
+the allowlist at the bottom of the file and the arguments pass the checks
+above it. When a call is refused, the reason goes back to the model as a
+normal tool result, so it can try something else instead of the loop dying.
 """
 
 from __future__ import annotations
@@ -15,9 +15,7 @@ import urllib.request
 
 from profile_data import FACTS
 
-# --------------------------------------------------------------------------
-# 1. Hand-written JSON schemas (one per tool, written by hand, not generated)
-# --------------------------------------------------------------------------
+# the two schemas, written by hand rather than generated from the functions
 
 LOOKUP_SCHEMA = {
     "name": "lookup_profile_fact",
@@ -86,19 +84,16 @@ NOTIFY_SCHEMA = {
 
 TOOL_SCHEMAS = [LOOKUP_SCHEMA, NOTIFY_SCHEMA]
 
-# --------------------------------------------------------------------------
-# 2. Hand-written argument validation
-# --------------------------------------------------------------------------
+# the checks that run before anything is allowed to execute
 
 
 
 def validate_arguments(schema: dict, raw_args) -> tuple[dict | None, str | None]:
-    """Check one tool call against its schema.
+    """Check one call against its schema.
 
-    Returns (clean_args, None) when the call is safe to run, or
-    (None, reason) when it must be rejected. Nothing in here trusts the model:
-    unknown keys, wrong types, out-of-enum values and missing required fields
-    are all refused.
+    Returns the cleaned arguments and None when the call is fine, or None and a
+    reason when it is not. Unknown keys, wrong types, values outside the enum
+    and missing required fields are all refused.
     """
     params = schema["parameters"]
 
@@ -127,7 +122,7 @@ def validate_arguments(schema: dict, raw_args) -> tuple[dict | None, str | None]
         if spec is None:
             continue
         declared = spec.get("type")
-        # bool is a subclass of int in Python, so bools are excluded explicitly.
+        # bool is a subclass of int in python, so it is checked first
         if declared == "boolean":
             ok_type = isinstance(value, bool)
         elif declared == "integer":
@@ -157,13 +152,11 @@ def validate_arguments(schema: dict, raw_args) -> tuple[dict | None, str | None]
     return clean, None
 
 
-# --------------------------------------------------------------------------
-# 3. The tools themselves
-# --------------------------------------------------------------------------
+# the tools themselves
 
 
 def lookup_profile_fact(field: str) -> dict:
-    """Read one fact from the public profile. Unknown fields are reported, not invented."""
+    """Read one fact from the profile. A field that is not there comes back as not found."""
     value = FACTS.get(field)
     if value is None:
         return {
@@ -181,12 +174,12 @@ def request_push_notification(
     *,
     allow_live: bool = False,
 ) -> dict:
-    """Send a push notification, or simulate one.
+    """Send a push, or pretend to.
 
-    Live sending needs two independent things: the deployment set to live
-    (TWIN_PUSH_MODE=live) and the human approval flag, which is injected by the
-    UI and can never be set by the model through tool arguments. The public
-    demo runs in simulate mode and never touches the network.
+    Live sending needs two things that have nothing to do with the model: the
+    app set to live, and the approval checkbox. The flag for the checkbox is
+    passed in by the loop, so a tool call cannot approve itself. The public
+    demo stays in simulate mode and never touches the network.
     """
     mode = os.getenv("TWIN_PUSH_MODE", "simulate").strip().lower()
 
@@ -231,9 +224,7 @@ def request_push_notification(
         return {"status": "error", "reason": f"push failed: {exc}"}
 
 
-# --------------------------------------------------------------------------
-# 4. The allowlist the loop is allowed to reach
-# --------------------------------------------------------------------------
+# the allowlist. if a name is not in this dict the loop will not run it
 
 ALLOWED_TOOLS = {
     "lookup_profile_fact": lookup_profile_fact,

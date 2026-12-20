@@ -118,6 +118,8 @@ This is the design choice I would keep. The model is treated as untrusted input 
 
 ## what is not done
 
+The space runs on ZeroGPU, and hugging face will not start a ZeroGPU space unless the app has a function decorated with `@spaces.GPU`. The app does no gpu work, so that function in `app.py` is a stub that is never called. It is there because the platform requires one, not because anything uses the gpu.
+
 The space runs on the scripted provider. There is no model key in it, so it is not a live model: it handles the three questions above and nothing else, and anything outside them falls into the role script. Putting a real model behind it means adding `OPENAI_API_KEY` as a space secret and setting `TWIN_PROVIDER=openai`.
 
 There is no real push. The push tool can post to an ntfy topic when the app runs with `TWIN_PUSH_MODE=live` and the approval checkbox is ticked, and it refuses without both, but I have not sent one to my own phone yet. The public demo simulates on purpose.

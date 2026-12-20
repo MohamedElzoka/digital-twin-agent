@@ -1,9 +1,10 @@
-"""Tests for the digital twin loop.
+"""Tests for the loop.
 
-Run with:  python -m unittest -v test_agent
+python -m unittest -v test_agent
 
-No API key and no network: every scenario drives the loop with a scripted
-provider, and the push tool is exercised in simulate mode.
+No key and no network. The scenarios use the scripted provider and the push
+tool stays in simulate mode. MALFORMED_CALLS at the top is the list of bad
+tool calls the loop has to refuse.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from agent_loop import (
 from profile_data import FACTS
 from tools import LOOKUP_SCHEMA, NOTIFY_SCHEMA, TOOL_SCHEMAS, lookup_profile_fact
 
-# Every malformed tool call the loop must refuse. name, arguments, and why.
+# every bad tool call the loop has to refuse: name, arguments, and why
 MALFORMED_CALLS = [
     ("delete_repository", {"repo": "digital-twin"}, "tool is not in the allowlist"),
     ("lookup_profile_fact", {}, "required argument missing"),

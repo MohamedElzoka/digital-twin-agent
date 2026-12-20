@@ -1,9 +1,9 @@
-"""Public-facing professional bio for the digital twin.
+"""The profile the twin is allowed to talk about.
 
-Everything in this file is already public (GitHub, LinkedIn, CV). Anything
-that is not listed here is deliberately unknown: the twin is expected to say
-"I don't have that" rather than invent an answer, so do not pad this file to
-make the demo look smarter.
+Everything here is already public on my cv, github or linkedin. Anything that
+is not here is meant to stay unknown: if the twin is asked for it, it should
+say it does not have it. So do not add fields just to make the demo look
+clever.
 """
 
 PROFILE = {
@@ -49,9 +49,9 @@ PROFILE = {
     ],
 }
 
-# Flat, addressable view of the profile. The lookup tool can only reach these
-# keys, and the JSON schema enum is generated from them at import time so the
-# model cannot ask for a field the data layer does not own.
+# a flat view of the same facts. the tool can only reach these keys, and the
+# test suite checks that the schema enum lists exactly them, so the model
+# cannot ask for a field that does not exist.
 FACTS = {
     "name": PROFILE["name"],
     "headline": PROFILE["headline"],

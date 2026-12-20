@@ -1,7 +1,9 @@
-"""Gradio UI for the digital twin.
+"""The gradio window.
 
-Run it with:  python app.py
-The UI owns the approval checkbox; the model never sees it as a tool argument.
+python app.py
+
+The checkbox under the chat is the approval for a real push. It goes into the
+agent when it is built, not into the tool call, so the model cannot set it.
 """
 
 from __future__ import annotations
@@ -11,6 +13,21 @@ import os
 
 import gradio as gr
 
+# the space runs on zero gpu hardware, and hugging face refuses to start such a
+# space unless the app has at least one gpu decorated function. this app does
+# no gpu work, so the function below exists only to satisfy that check and is
+# never called. it is skipped when the spaces package is not installed, which
+# is what happens when the app runs locally.
+try:
+    import spaces
+except ImportError:
+    spaces = None
+
+if spaces is not None:
+    @spaces.GPU(duration=1)
+    def startup_check():
+        return True
+
 from agent_loop import (
     DigitalTwinAgent,
     ModelReply,
@@ -19,8 +36,9 @@ from agent_loop import (
     ToolCall,
 )
 
-# Offline demo script: the same three scenarios the lab asks for, so the app
-# runs with no API key. With TWIN_PROVIDER=openai the real model drives the loop.
+# the three scenarios from the lab, written out as a script. this is what runs
+# when there is no key, including on the space. with TWIN_PROVIDER=openai the
+# real model drives the loop instead.
 DEMO_SCRIPT = {
     "role": [
         ModelReply(tool_calls=[ToolCall("call_1", "lookup_profile_fact", {"field": "role"})]),
@@ -85,7 +103,7 @@ with gr.Blocks(title="Mohamed Ayman Elzoka - digital twin") as demo:
     allow_live = gr.Checkbox(
         label="Allow a real push notification to my device",
         value=False,
-        info="Off by default. Only works when the app runs in live mode with a topic configured.",
+        info="Off by default. Only works in live mode with a topic set.",
     )
     send = gr.Button("Send", variant="primary")
 

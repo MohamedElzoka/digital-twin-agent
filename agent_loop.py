@@ -1,11 +1,11 @@
-"""The agent loop, written in plain Python.
+"""The loop, in plain python.
 
-One step of the loop is: ask the provider for a reply; if the reply asks for
-tools, validate the arguments, run only allowlisted tools, send the matching
-results back; repeat until the model answers in text or the step limit is hit.
+One step is: ask the provider for a reply. If it is text, that is the answer.
+If it asks for tools, check the name and the arguments, run the ones that pass,
+send the results back, and ask again. Stop at the step limit.
 
-No agent framework is involved. A provider SDK is used behind a tiny interface
-so the loop can also run against a scripted provider with no API key.
+No framework. The provider sits behind a small interface so the loop can run
+against the real sdk or against a script with no key and no network.
 """
 
 from __future__ import annotations
@@ -57,9 +57,10 @@ class Provider(Protocol):
 
 
 class ScriptedProvider:
-    """Replays fixed replies. Used by the tests and the offline demo.
+    """Replays a fixed list of replies.
 
-    Lets the loop be exercised end to end without an API key or a network call.
+    Used by the tests and by the space, so the loop can be run end to end
+    without a key and without a network call.
     """
 
     def __init__(self, replies: list[ModelReply]):
@@ -74,10 +75,10 @@ class ScriptedProvider:
 
 
 class OpenAIProvider:
-    """One API call per step, no framework."""
+    """One chat completion per step."""
 
     def __init__(self, model: str | None = None):
-        from openai import OpenAI  # imported here so tests need no key
+        from openai import OpenAI  # imported here so the tests need no key
 
         self.client = OpenAI()
         self.model = model or os.getenv("TWIN_MODEL", "gpt-4o-mini")
@@ -101,7 +102,7 @@ class OpenAIProvider:
 @dataclass
 class Step:
     n: int
-    kind: str  # "tool" | "rejected" | "answer" | "limit"
+    kind: str  # tool, rejected, answer or limit
     detail: str
     result: Any = None
 
@@ -121,7 +122,7 @@ class AgentResult:
 
 
 class DigitalTwinAgent:
-    """The loop itself."""
+    """The loop. One instance per conversation is fine, it keeps no state."""
 
     def __init__(
         self,
@@ -187,12 +188,12 @@ class DigitalTwinAgent:
                     messages.append(self._tool_message(call.id, {"error": reason}))
                     continue
 
-                # The approval flag is injected here, never taken from the model.
+                # the approval flag comes from here, never from the model's arguments
                 extra = {"allow_live": self.allow_live_push} if call.name == "request_push_notification" else {}
 
                 try:
                     result = ALLOWED_TOOLS[call.name](**arguments, **extra)
-                except Exception as exc:  # a tool bug must not kill the conversation
+                except Exception as exc:  # a broken tool should not kill the chat
                     reason = f"{call.name} raised {type(exc).__name__}: {exc}"
                     steps.append(Step(step_no, "rejected", reason))
                     messages.append(self._tool_message(call.id, {"error": reason}))
