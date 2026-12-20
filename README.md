@@ -1,23 +1,130 @@
-# Digital Twin - Agent Foundations, Week 7
+---
+title: Digital Twin
+emoji: 🤖
+colorFrom: indigo
+colorTo: blue
+sdk: gradio
+app_file: app.py
+pinned: false
+short_description: Week 7 lab, a small digital twin
+---
 
-A small Gradio chatbot that answers questions about me from my public professional profile.
-The agent loop is plain Python: a provider SDK is used for the model call, no agent framework.
+# week 7 lab, digital twin
 
-Two tools, both with hand-written JSON schemas:
+live demo: https://huggingface.co/spaces/MohamedElzoka/digital-twin-agent
+code: https://github.com/MohamedElzoka/digital-twin-agent
 
-| Tool | What it does |
-| --- | --- |
-| `lookup_profile_fact` | Reads one fact (role, education, skills, projects, experience, languages, links) from `profile_data.py`. Unknown fields come back as "not found", never invented. |
-| `request_push_notification` | Sends a push to my phone. The public demo only simulates it; a live send needs a topic in the environment and the approval checkbox in the UI. |
+This is my week 7 lab for the agent foundations track. The lab asked for a small chatbot that answers questions about me from my public profile, with the agent loop written in plain python. A provider sdk is allowed, a framework is not, so there is no langchain or langgraph here. The chat window is gradio and everything else is about eighty lines of python.
 
-## Public demo
+The idea I followed is that the model can ask for a tool, but the program decides whether that tool runs. So the loop validates the call before it does anything, and the model only gets to see the result afterwards.
 
-No public Hugging Face Space yet: the demo runs locally with no API key (see below), and a
-Space needs the model key in Space Secrets before it is worth publishing. To deploy one: create
-a Gradio Space, upload these files, add `OPENAI_API_KEY` and `TWIN_PROVIDER=openai` under
-Settings > Variables and secrets, and leave `TWIN_PUSH_MODE=simulate`.
+## the two tools
 
-## How to run
+One tool reads a fact from my profile. The other asks for a push notification. I wrote the two json schemas by hand instead of generating them from the functions, because the lab asked for hand written schemas and because the enum is what keeps the model from asking for things my profile does not have.
+
+```json
+{
+  "name": "lookup_profile_fact",
+  "description": "Look up one fact about Mohamed from his public professional profile.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "field": {
+        "type": "string",
+        "enum": ["name", "headline", "role", "location", "education",
+                 "teaching", "skills", "projects", "experience",
+                 "languages", "links"]
+      }
+    },
+    "required": ["field"],
+    "additionalProperties": false
+  }
+}
+```
+
+```json
+{
+  "name": "request_push_notification",
+  "description": "Ask to send a push notification to Mohamed's own phone.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "title":    {"type": "string", "minLength": 1, "maxLength": 80},
+      "body":     {"type": "string", "minLength": 1, "maxLength": 400},
+      "priority": {"type": "string", "enum": ["low", "normal", "high"]}
+    },
+    "required": ["title", "body"],
+    "additionalProperties": false
+  }
+}
+```
+
+The allowlist is a dict with exactly those two names in it. If the model asks for anything else the loop refuses it without looking for the function.
+
+## the system message
+
+This is the whole system prompt, copied from `agent_loop.py`:
+
+```
+You are Mohamed Ayman Elzoka's digital twin, a small assistant that answers
+questions about him from his public professional profile.
+Rules:
+1. Only state profile facts you got back from lookup_profile_fact. Never fill
+a gap from memory or guesswork.
+2. If the profile does not have the fact, say plainly that you don't have it
+and offer what you do have.
+3. Call request_push_notification only when the user asks to be notified or
+reminded of something. Otherwise do not call it.
+4. Answer in two or three sentences unless the user asks for detail.
+```
+
+I wrote rule 1 and 2 because the first version of the twin happily answered "he is probably based in cairo" from the model's own knowledge, which is exactly what I did not want in a thing that speaks for me.
+
+## the loop
+
+One step is: send the messages and the two schemas to the model, and look at what comes back. If it is text, that is the answer and the loop ends. If it asked for tools, then for each call: is the name in the allowlist, do the arguments pass the schema, and only then run it. The result goes back as a `tool` message and the loop asks the model again. The limit is six steps, and when it hits the limit it answers with a fixed sentence instead of guessing.
+
+The validator is written by hand too. It checks the object type, the required keys, that no extra keys came along, the declared type of each value, the enum, and the length limits. Booleans are handled separately because in python `True` is an `int` and would otherwise pass as a valid number.
+
+There is one more thing I put in the loop rather than in the tool: the approval flag for a real push. The tool reads it from the agent, not from the model's arguments, so the model cannot approve its own notification. In the app the flag comes from a checkbox, and in the space it is off.
+
+## what i tested
+
+Three scenarios, driven by a scripted provider so no key and no network are needed. These are the real inputs and outputs from the run on 20 december.
+
+Known fact. Input: "What does he do?" Step 1 is a tool call to `lookup_profile_fact` with `{"field": "role"}` and it comes back with the role. Step 2 is the answer: "He is a Teaching Assistant at May University in Cairo, in the Faculty of Computers and AI, where he teaches Python and AI."
+
+Missing fact. Input: "What is his salary?" The model asks for `{"field": "salary"}`, which is not in the enum, so the loop refuses it with: `lookup_profile_fact: argument 'field' must be one of ['name', 'headline', 'role', 'location', 'education', 'teaching', 'skills', 'projects', 'experience', 'languages', 'links']`. The refusal goes back to the model as a tool result, and the answer is: "I don't have his salary in the public profile, so I won't guess. I can tell you about his role, projects or skills."
+
+Notification. Input: "Notify me when you are done". The call is `request_push_notification` with `{"title": "Digital twin", "body": "Reminder requested from the twin demo.", "priority": "normal"}` and it returns `{"status": "simulated", ...}`. The answer is: "Done: the notification went through the push tool. On this public demo it is simulated, so nothing reaches a phone."
+
+The other tests cover the parts that are easy to get wrong: a tool name that is not in the allowlist, a missing required field, the wrong type, a value outside the enum, an extra argument, arguments that are not json, arguments that are a list instead of an object, an empty title, a title over eighty characters, and a priority that is not in the enum. Every one of them has to be refused and nothing may run.
+
+## numbers
+
+Eleven tests, all passing, with `python -m unittest -v test_agent`. Eleven malformed tool calls, eleven refused, zero reached a function. Argument validation takes about 1.2 microseconds per call over twenty thousand calls, so the checking costs nothing next to the model call. Each of the three scenarios finished in two steps, one tool call and one answer. The gradio app launches and served http 200 on 127.0.0.1:7861 when I ran it locally.
+
+## what did not work at first
+
+The app crashed on the first launch with `Chatbot.__init__() got an unexpected keyword argument 'type'` because gradio 6 dropped that argument and the messages format is now the default. Fixed by removing it.
+
+The first version of the argument checker used one dict mapping json types to python types and let `True` through as an integer. It only showed up when I wrote the malformed call list, and now booleans are checked before anything else.
+
+The first version of the missing fact case returned "not found" from the tool for fields outside the enum. That meant the model never saw the refusal and just repeated the question differently. Rejecting at the schema is what made the loop behave.
+
+## why the tool call is checked before it runs
+
+This is the design choice I would keep. The model is treated as untrusted input at the tool boundary: name allowlist first, then the schema, and only then the function. Rejections go back to the model as ordinary tool results so it can correct itself instead of the loop crashing. The cost is about forty lines of validation code that nobody enjoys writing. The benefit is that a wrong tool name or a made up argument becomes a sentence the model can recover from, not a side effect on my profile or my phone.
+
+## what is not done
+
+The space runs on the scripted provider. There is no model key in it, so it is not a live model: it handles the three questions above and nothing else, and anything outside them falls into the role script. Putting a real model behind it means adding `OPENAI_API_KEY` as a space secret and setting `TWIN_PROVIDER=openai`.
+
+There is no real push. The push tool can post to an ntfy topic when the app runs with `TWIN_PUSH_MODE=live` and the approval checkbox is ticked, and it refuses without both, but I have not sent one to my own phone yet. The public demo simulates on purpose.
+
+The profile is small, eleven fields, and every one of them comes from my cv and github. There is no retrieval over documents, which is what I would add next if I wanted it to answer about specific projects in detail.
+
+## how to run it
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
@@ -25,77 +132,16 @@ pip install -r requirements.txt
 python app.py
 ```
 
-It opens on http://127.0.0.1:7860.
-
-Two modes, set in the environment (see `.env.example`, never commit a real `.env`):
-
-- `TWIN_PROVIDER=demo` (default): the model is a scripted provider that replays the three
-  scenarios below, so the app and the loop run with no key and no network.
-- `TWIN_PROVIDER=openai`: `OpenAIProvider` in `agent_loop.py` makes one chat-completions call
-  per step with the tool schemas attached. Needs `OPENAI_API_KEY`.
-
-Tests need no key and no network:
+It opens on http://127.0.0.1:7860. With no environment variables it uses the scripted provider, which is what the space does. Set `TWIN_PROVIDER=openai` and `OPENAI_API_KEY` to use a real model. `TWIN_PUSH_MODE=simulate` is the default; `live` also needs `NTFY_TOPIC` and the checkbox.
 
 ```bash
 python -m unittest -v test_agent
 ```
 
-## What the loop does
+No key and no network needed for the tests.
 
-`agent_loop.DigitalTwinAgent.respond`:
+## files
 
-1. Sends the system prompt, the history and the user message to the provider with both tool schemas.
-2. If the reply is text, that is the answer.
-3. If the reply asks for tools, for each call: check the name against the allowlist, validate the
-   arguments against the hand-written schema, run it only if both pass, and append the result as a
-   `role: tool` message. Rejections are appended the same way, with the reason, so the model can
-   correct itself.
-4. Repeat until an answer arrives or `MAX_STEPS` (6) is reached. At the limit the agent returns a
-   fixed "I'd rather stop than guess" answer instead of looping.
+`app.py` is the gradio interface and the demo script. `agent_loop.py` has the provider interface, the openai adapter, the scripted provider and the loop. `tools.py` has the two schemas, the validator, the two tools and the allowlist. `profile_data.py` is the profile itself. `test_agent.py` is the tests.
 
-## What passed
-
-Run on 20 December 2026, Python 3.10, `python -m unittest -v test_agent`:
-
-- 11 tests, all passing.
-- Known fact: "What does he do?" -> one `lookup_profile_fact(role)` call, then a text answer.
-- Missing fact: "What is his salary?" -> the call is rejected because `salary` is not in the schema
-  enum, and the answer says the profile does not have it.
-- Notification: the push tool runs and reports `simulated`; nothing is sent from the demo.
-- Live push with no approval: `blocked`. Live push with approval but no topic: `error`, no request.
-- Step limit: a provider that always asks for tools stops after 3 steps in the test (6 in the app)
-  and returns the fallback answer.
-- The Gradio app launches and serves HTTP 200 on 127.0.0.1:7861, and all three scenarios above were
-  driven through `app.chat()` with the expected step kinds.
-
-## One thing I measured
-
-Argument validation cost and rejection coverage. Over 20,000 calls, `validate_arguments` takes
-about 1.2 microseconds per call. Across the 11 malformed tool calls in `test_agent.MALFORMED_CALLS`
-(unknown tool name, missing required field, wrong type, out-of-enum value, extra argument,
-non-JSON arguments, arguments as a list, empty and over-long strings, bad priority), 11 of 11 were
-rejected and 0 reached a tool function. Each of the three scenarios answered in 2 steps.
-
-## One design choice
-
-The model is treated as untrusted input at the tool boundary. The allowlist and the hand-written
-validator run before any function call, and the approval flag for a real push is injected by the
-UI (`DigitalTwinAgent(allow_live_push=...)`), never read from the model's arguments, so the model
-cannot approve its own notification. The cost is a few extra lines of validation code per tool; the
-benefit is that a malformed or invented tool call becomes a message the model can recover from
-instead of a side effect.
-
-## Layout
-
-```
-app.py           Gradio UI, demo script, approval checkbox
-agent_loop.py    provider interface, OpenAI adapter, scripted provider, the loop
-tools.py         hand-written schemas, validation, the two tools, allowlist
-profile_data.py  the public profile the twin is allowed to talk about
-test_agent.py    loop, validation and scenario tests
-```
-
-## Secrets
-
-No key is in this repo. `.env` is git-ignored; `.env.example` shows the names. On a Space, keys go
-in Space Secrets and the push topic in Space variables.
+No key is in the repo. `.env` is ignored and `.env.example` lists the names.
